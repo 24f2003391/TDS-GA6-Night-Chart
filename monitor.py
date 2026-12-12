@@ -2,8 +2,8 @@
 """Watch the GA6 chart question and save a local diagnostic when it opens.
 
 This first-stage monitor deliberately does not guess chart values. It captures
-the rendered chart and relevant DOM so the real extraction logic can be built
-against the chart implementation when it becomes available.
+the rendered chart and relevant DOM so extraction can be built against the
+actual chart implementation.
 """
 
 from __future__ import annotations
@@ -31,27 +31,30 @@ def safe_url(url: str) -> str:
 
 
 def inspect_question(page) -> dict:
-    """Return a small status snapshot without assuming a chart format."""
+    """Read the rendered page and identify the chart question robustly."""
     body = page.locator("body").inner_text(timeout=15000)
-    pos = body.find(QUESTION_TITLE)
+    normalized = " ".join(body.split()).casefold()
+    title_key = " ".join(QUESTION_TITLE.split()).casefold()
+    pos = normalized.find(title_key)
+
     if pos < 0:
         return {
             "question_found": False,
             "status": "question_not_found",
-            "text_excerpt": body[:1200],
+            "page_title": page.title(),
+            "text_excerpt": body[:1800],
             "chart_nodes": [],
         }
 
-    excerpt = body[pos : pos + 2200]
-    question = page.get_by_text(QUESTION_TITLE, exact=False).first
+    # Find the actual question heading/panel. Use a text locator only after
+    # the body check, and tolerate different markup used by the assignment UI.
     question_html = ""
     try:
+        question = page.get_by_text(QUESTION_TITLE, exact=False).first
         question_html = question.evaluate(
             """el => {
               let node = el;
-              // Walk upward to the question panel, stopping as soon as it
-              // contains the question title and its status text.
-              for (let i = 0; i < 8 && node.parentElement; i++) {
+              for (let i = 0; i < 10 && node.parentElement; i++) {
                 node = node.parentElement;
                 const text = node.innerText || "";
                 if (text.includes("Refresh status") ||
@@ -79,8 +82,13 @@ def inspect_question(page) -> dict:
         }))"""
     )
 
-    unavailable = "No chart currently available" in excerpt
-    visible_chart_nodes = [n for n in chart_nodes if (n.get("width") or 0) and (n.get("height") or 0)]
+    title_pos = body.casefold().find(QUESTION_TITLE.casefold())
+    excerpt = body[title_pos : title_pos + 2600] if title_pos >= 0 else body[:2600]
+    unavailable = "no chart currently available" in normalized
+    visible_chart_nodes = [
+        node for node in chart_nodes
+        if (node.get("width") or 0) and (node.get("height") or 0)
+    ]
     candidate = not unavailable and bool(visible_chart_nodes)
 
     return {
@@ -156,6 +164,7 @@ def main() -> None:
                 wait_until="domcontentloaded",
                 timeout=60000,
             )
+            page.wait_for_timeout(3000)
         except PlaywrightTimeoutError:
             print("Page load timed out; the browser is still open.")
 
@@ -163,14 +172,16 @@ def main() -> None:
         print("The monitor will begin checking automatically.")
         print()
 
-        while True:
-            try:
+        try:
+            while True:
                 snapshot = inspect_question(page)
                 now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
                 print(f"[{now}] {snapshot['status']}")
 
                 if snapshot["status"] == "question_not_found":
-                    print("The question is not visible yet. Check that you are signed in.")
+                    print("Page title:", snapshot.get("page_title", ""))
+                    print("Visible text:", snapshot.get("text_excerpt", "")[:500])
+                    print("If this is the sign-in page, sign in in Chromium.")
 
                 if snapshot["status"] == "chart_candidate":
                     folder = save_capture(page, snapshot, observed_requests)
@@ -178,27 +189,19 @@ def main() -> None:
                     print("A chart candidate was detected.")
                     print(f"Local diagnostic saved to: {folder}")
                     print("Do not upload this folder; it may contain private page data.")
-                    print("Stop here and share the diagnostic details with the assistant.")
+                    print("Share the question.txt, question.html and metadata.json contents.")
                     break
 
                 time.sleep(POLL_SECONDS)
                 page.reload(wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(1500)
 
-            except KeyboardInterrupt:
-                print("\nStopped by user.")
-                break
-            except Exception as exc:
-                print(f"Temporary monitoring error: {type(exc).__name__}: {exc}")
-                time.sleep(POLL_SECONDS)
-                try:
-                    page.goto(
-                        ASSIGNMENT_URL,
-                        wait_until="domcontentloaded",
-                        timeout=60000,
-                    )
-                except Exception:
-                    pass
-        context.close()
+        except KeyboardInterrupt:
+            print("\nStopped by user.")
+        except Exception as exc:
+            print(f"Monitoring stopped after an error: {type(exc).__name__}: {exc}")
+        finally:
+            context.close()
 
 
 if __name__ == "__main__":
