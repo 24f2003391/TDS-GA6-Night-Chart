@@ -6,7 +6,8 @@
 git pull origin main
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m py_compile monitor.py extractor.py gemini_solver.py validator.py
+python -m py_compile monitor.py extractor.py gemini_solver.py validator.py publisher.py submitter.py
+python -m unittest -v test_extractor.py
 python monitor.py
 ```
 
@@ -22,6 +23,7 @@ When the chart opens, the agent now:
 4. Hovers common SVG chart-point elements and records visible tooltips.
 5. Reads date/value series from captured JSON and tooltip evidence.
 6. Sends the chart screenshot, assignment screenshot, page text and tooltip evidence to Gemini (if configured).
+7. Includes guarded GitHub publishing and authenticated submission helper modules; these are not yet connected to the live extraction path.
 7. Validates candidate date codes and integer values.
 
 The capture directory is local and git-ignored.
