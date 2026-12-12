@@ -162,7 +162,7 @@ def main() -> None:
                 snapshot = inspect_question(page)
                 now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
                 status = snapshot["status"]
-                if status != last_status or status == "not_open":
+                if status != last_status:
                     print(f"[{now}] {status}: {snapshot.get('status_text', '')}")
                     last_status = status
 
