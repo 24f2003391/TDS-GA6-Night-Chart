@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 from extractor import extract_structured
 from gemini_solver import solve_with_gemini
 from validator import validate
+from submission import publish_and_submit
 
 load_dotenv()
 
@@ -265,10 +266,23 @@ def main() -> None:
 
                     valid, errors = validate(values)
                     if valid:
-                        print(f"Found {len(values)} structurally valid date/value pairs.")
-                        print("Candidate source:", structured.get("source", "Gemini"))
-                        print("Not creating a report yet: the chart's own assignment ID")
-                        print("and complete date coverage must also be confirmed.")
+                        assignment = None
+                        if ai_result.get("status") == "candidate_found":
+                            assignment = ai_result.get("data", {}).get("assignment")
+                        if structured.get("ambiguous"):
+                            print("Multiple equally sized data candidates disagree; refusing submission.")
+                        elif not assignment or not isinstance(assignment, str):
+                            print("Values were extracted, but Gemini did not identify the chart assignment ID.")
+                            print("Refusing to publish or submit an incomplete report.")
+                        else:
+                            print(f"Validated {len(values)} date/value pairs.")
+                            print("Publishing the three required files to GitHub...")
+                            outcome = publish_and_submit(
+                                Path.cwd(), page, page.url, assignment, values
+                            )
+                            print("GitHub commit:", outcome["published"]["commit"])
+                            print("Submitted permalink:", outcome["published"]["permalink"])
+                            print("Grader response:", json.dumps(outcome["submission"]["data"], ensure_ascii=False))
                     else:
                         print("No safe report generated.")
                         print("Validation:", "; ".join(errors) if errors else structured.get("status"))
