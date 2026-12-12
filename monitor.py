@@ -81,6 +81,25 @@ def save_capture(context, assignment_page, snapshot: dict) -> Path:
     data_url = urljoin(assignment_page.url, snapshot["data_href"])
     chart_page = context.new_page()
     response = None
+    network_payloads = []
+
+    def capture_response(resp):
+        try:
+            request_url = resp.url
+            content_type = resp.headers.get("content-type", "").lower()
+            if "/questionData" in request_url or "json" in content_type:
+                body = resp.body()
+                if body and len(body) <= 15000000:
+                    network_payloads.append({
+                        "url": safe_url(request_url),
+                        "status": resp.status,
+                        "content_type": content_type,
+                        "body": body.decode("utf-8", errors="replace"),
+                    })
+        except Exception:
+            pass
+
+    chart_page.on("response", capture_response)
     try:
         response = chart_page.goto(
             data_url, wait_until="domcontentloaded", timeout=60000
@@ -94,6 +113,15 @@ def save_capture(context, assignment_page, snapshot: dict) -> Path:
 
         (folder / "question_data.html").write_text(html, encoding="utf-8")
         (folder / "question_data.txt").write_text(text, encoding="utf-8")
+        if response is not None:
+            try:
+                raw_body = response.body()
+                (folder / "question_data_response.bin").write_bytes(raw_body)
+                (folder / "question_data_response.txt").write_text(raw_body.decode("utf-8", errors="replace"), encoding="utf-8")
+            except Exception:
+                pass
+        for index, item in enumerate(network_payloads):
+            (folder / f"network_{index:03d}.json").write_text(json.dumps(item, ensure_ascii=False, indent=2), encoding="utf-8")
         (folder / "chart.png").write_bytes(chart_page.screenshot(full_page=True))
 
         svg_data = chart_page.locator("svg").evaluate_all(
@@ -120,6 +148,7 @@ def save_capture(context, assignment_page, snapshot: dict) -> Path:
             ),
             "chart_page_title": chart_page.title(),
             "chart_page_url": safe_url(chart_page.url),
+            "captured_network_responses": len(network_payloads),
         }
         (folder / "metadata.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"
