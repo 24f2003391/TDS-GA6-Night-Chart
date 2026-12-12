@@ -265,15 +265,10 @@ def main() -> None:
 
                     valid, errors = validate(values)
                     if valid:
-                        report = {"assignment": QUESTION_ID, "values": values}
-                        (folder / "draft_report.json").write_text(
-                            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-                            encoding="utf-8",
-                        )
-                        print(f"Validated {len(values)} date/value pairs.")
-                        print("Created a LOCAL draft_report.json.")
-                        print("It is not submitted: chart-specific cross-checking and")
-                        print("GitHub publishing/submission still need implementation.")
+                        print(f"Found {len(values)} structurally valid date/value pairs.")
+                        print("Candidate source:", structured.get("source", "Gemini"))
+                        print("Not creating a report yet: the chart's own assignment ID")
+                        print("and complete date coverage must also be confirmed.")
                     else:
                         print("No safe report generated.")
                         print("Validation:", "; ".join(errors) if errors else structured.get("status"))
