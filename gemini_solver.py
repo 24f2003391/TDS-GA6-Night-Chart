@@ -29,6 +29,16 @@ def solve_with_gemini(folder: Path) -> dict:
             parts.append("PAGE TEXT:\n" + text_path.read_text(encoding="utf-8", errors="ignore")[:30000])
         if image_path.exists():
             parts.append(types.Part.from_bytes(data=image_path.read_bytes(), mime_type="image/png"))
+        assignment_image = folder / "assignment_page.png"
+        if assignment_image.exists():
+            parts.append("Assignment page screenshot (use it to read the exact assignment identifier and instructions):")
+            parts.append(types.Part.from_bytes(data=assignment_image.read_bytes(), mime_type="image/png"))
+        tooltip_path = folder / "tooltips.json"
+        if tooltip_path.exists():
+            parts.append("Captured interactive tooltip readings:\\n" + tooltip_path.read_text(encoding="utf-8")[:30000])
+        assignment_text = folder / "assignment_page.txt"
+        if assignment_text.exists():
+            parts.append("Assignment page text:\\n" + assignment_text.read_text(encoding="utf-8", errors="ignore")[:30000])
         response = client.models.generate_content(
             model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
             contents=parts,
