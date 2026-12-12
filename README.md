@@ -1,55 +1,46 @@
 # TDS GA6 — Night Chart
 
-## Local setup (Ubuntu / WSL2)
-
-From the repository folder:
+## Update and run (Ubuntu / WSL2)
 
 ```bash
-git pull
-python3 -m venv .venv
+git pull origin main
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m playwright install chromium
-cp .env.example .env
-nano .env
-```
-
-Put your Gemini API key after `GEMINI_API_KEY=` in `.env`. Save and exit.
-The key stays local; `.env` is git-ignored.
-
-Then run:
-
-```bash
+pip install -r requirements.txt
 python -m py_compile monitor.py extractor.py gemini_solver.py validator.py
 python monitor.py
 ```
 
-Chromium opens the IITM assignment page. Sign in in that window if asked.
+Chromium opens the IITM assignment page. Sign in there if asked.
 
-## Current implementation
+## What the current build does
 
-- Monitors the assignment page's own status poll.
-- Opens the authenticated `/questionData` link when the question becomes active.
-- Saves HTML, text, screenshot and SVG diagnostics locally.
-- Searches structured JSON and embedded script data for date/value pairs.
-- Uses Gemini as a fallback reader when `GEMINI_API_KEY` is configured.
-- Validates the candidate date codes and whole-dollar values.
-- Writes a local `draft_report.json` only when the basic structural validation passes.
+When the chart opens, the agent now:
 
-## Important status
+1. Opens the authenticated `/questionData` URL.
+2. Saves the raw response body, rendered HTML/text, screenshot and SVG.
+3. Captures JSON and `/questionData` network responses.
+4. Hovers common SVG chart-point elements and records visible tooltips.
+5. Reads date/value series from captured JSON and tooltip evidence.
+6. Sends the chart screenshot, assignment screenshot, page text and tooltip evidence to Gemini (if configured).
+7. Validates candidate date codes and integer values.
 
-This is an **extraction prototype, not yet the unattended submission agent**.
-It does not yet independently cross-check every value against chart tooltips,
-publish the three required files to GitHub, submit the permalink, or verify the
-grader's score. Do not treat `draft_report.json` as a verified answer.
+The capture directory is local and git-ignored.
 
-The live chart response is needed to finish and test chart-specific extraction.
-The program captures that response automatically when the assignment opens;
-you do not need to inspect it manually during normal operation.
+## Gemini configuration
+
+Copy `.env.example` to `.env` and set `GEMINI_API_KEY`. Never commit `.env`.
+
+## Current limitation — not yet submission-ready
+
+This is still an extraction and evidence-capture build. It does **not** yet:
+- reliably identify every possible chart point for every chart library;
+- prove complete date coverage against the live chart's expected date list;
+- confirm the exact assignment identifier from the live chart;
+- publish the three final files to GitHub;
+- submit the commit permalink or verify the grader response.
+
+It deliberately does not generate a submission report from an unconfirmed candidate or use the question's HTML element ID as the assignment identifier. The live chart response is needed to finish the chart-specific parser and end-to-end test.
 
 ## Keep private
 
-- Never commit `.env`, `.browser-profile/`, `chart-inspection/`, cookies or tokens.
-- Do not share browser profile files or API keys.
-- Keep the laptop awake and connected while monitoring.
+Never commit `.env`, `.browser-profile/`, `chart-inspection/`, cookies, tokens or screenshots containing private account information. Keep the laptop awake and connected while monitoring.
