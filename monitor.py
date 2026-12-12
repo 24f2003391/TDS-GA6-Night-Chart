@@ -71,6 +71,38 @@ def inspect_question(page) -> dict:
     }
 
 
+def probe_chart_tooltips(page) -> list[dict]:
+    """Hover common SVG chart point elements and record visible tooltip text."""
+    records = []
+    selectors = ["svg circle", "svg [data-point-index]", ".highcharts-point", ".recharts-dot", ".plotly .point", "[role=graphics-symbol]"]
+    seen = set()
+    for selector in selectors:
+        try:
+            count = min(page.locator(selector).count(), 500)
+            for index in range(count):
+                locator = page.locator(selector).nth(index)
+                try:
+                    if not locator.is_visible():
+                        continue
+                    box = locator.bounding_box(timeout=1000)
+                    if not box or box["width"] <= 0 or box["height"] <= 0:
+                        continue
+                    key = (round(box["x"] + box["width"]/2), round(box["y"] + box["height"]/2))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    page.mouse.move(*key)
+                    page.wait_for_timeout(100)
+                    tips = page.locator("[role=tooltip], .highcharts-tooltip, .plotly .hoverlayer, .recharts-tooltip-wrapper, [class*=tooltip]").all_inner_texts()
+                    tips = [t.strip() for t in tips if t.strip()]
+                    if tips:
+                        records.append({"selector": selector, "index": index, "tooltip": tips})
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return records
+
 def save_capture(context, assignment_page, snapshot: dict) -> Path:
     """Open the authenticated questionData link and preserve its actual response."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -105,6 +137,12 @@ def save_capture(context, assignment_page, snapshot: dict) -> Path:
             data_url, wait_until="domcontentloaded", timeout=60000
         )
         chart_page.wait_for_timeout(2000)
+        tooltip_records = probe_chart_tooltips(chart_page)
+        (folder / "tooltips.json").write_text(json.dumps(tooltip_records, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            (folder / "assignment_page.txt").write_text(assignment_page.locator("body").inner_text(timeout=10000), encoding="utf-8")
+        except Exception:
+            pass
         html = chart_page.content()
         try:
             text = chart_page.locator("body").inner_text(timeout=10000)
