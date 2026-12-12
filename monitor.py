@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Watch the GA6 chart question and save a local diagnostic when it opens.
+"""Watch GA6 using the page's own 30-second status poll and capture questionData.
 
-This first-stage monitor deliberately does not guess chart values. It captures
-the rendered chart and relevant DOM so extraction can be built against the
-actual chart implementation.
+The assignment source shows that the active chart is exposed through a
+/questionData link. This monitor waits for that link rather than guessing from
+SVG/canvas elements on the assignment page.
 """
 
 from __future__ import annotations
@@ -12,14 +12,14 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 ASSIGNMENT_URL = "https://exam.sanand.workers.dev/tds-2026-09-ga6"
+QUESTION_ID = "q-night-chart-server"
 QUESTION_TITLE = "The chart without a CSV"
-POLL_SECONDS = 30
 PROFILE_DIR = Path(".browser-profile")
 OUTPUT_DIR = Path("chart-inspection")
 
@@ -31,117 +31,108 @@ def safe_url(url: str) -> str:
 
 
 def inspect_question(page) -> dict:
-    """Read the rendered page and identify the chart question robustly."""
+    """Read the question's own status element and active questionData link."""
     body = page.locator("body").inner_text(timeout=15000)
-    normalized = " ".join(body.split()).casefold()
-    title_key = " ".join(QUESTION_TITLE.split()).casefold()
-    pos = normalized.find(title_key)
-
-    if pos < 0:
+    if QUESTION_TITLE.casefold() not in body.casefold():
         return {
-            "question_found": False,
             "status": "question_not_found",
-            "page_title": page.title(),
             "text_excerpt": body[:1800],
-            "chart_nodes": [],
+            "status_text": "",
+            "data_href": None,
         }
 
-    # Find the actual question heading/panel. Use a text locator only after
-    # the body check, and tolerate different markup used by the assignment UI.
-    question_html = ""
+    status_text = ""
     try:
-        question = page.get_by_text(QUESTION_TITLE, exact=False).first
-        question_html = question.evaluate(
-            """el => {
-              let node = el;
-              for (let i = 0; i < 10 && node.parentElement; i++) {
-                node = node.parentElement;
-                const text = node.innerText || "";
-                if (text.includes("Refresh status") ||
-                    text.includes("No chart currently available")) break;
-              }
-              return node.outerHTML;
-            }"""
-        )
+        status_text = page.locator(f"#{QUESTION_ID}-status").inner_text(timeout=2000)
     except Exception:
         pass
 
-    chart_nodes = page.locator(
-        "svg, canvas, iframe, [class*='plotly'], [class*='chart'], "
-        "[role='img'][aria-label*='chart' i]"
-    ).evaluate_all(
-        """nodes => nodes.map((el, index) => ({
-          index,
-          tag: el.tagName.toLowerCase(),
-          id: el.id || "",
-          className: typeof el.className === "string" ? el.className : "",
-          ariaLabel: el.getAttribute("aria-label") || "",
-          title: el.getAttribute("title") || "",
-          width: el.getAttribute("width") || el.clientWidth || null,
-          height: el.getAttribute("height") || el.clientHeight || null
-        }))"""
-    )
+    data_href = None
+    try:
+        link = page.locator(f"#{QUESTION_ID}-controls a[href*='/questionData']").first
+        if link.count() and link.is_visible():
+            data_href = link.get_attribute("href")
+    except Exception:
+        pass
 
-    title_pos = body.casefold().find(QUESTION_TITLE.casefold())
-    excerpt = body[title_pos : title_pos + 2600] if title_pos >= 0 else body[:2600]
-    unavailable = "no chart currently available" in normalized
-    visible_chart_nodes = [
-        node for node in chart_nodes
-        if (node.get("width") or 0) and (node.get("height") or 0)
-    ]
-    candidate = not unavailable and bool(visible_chart_nodes)
-
+    active = bool(data_href) and status_text.strip().casefold().startswith("open now")
     return {
-        "question_found": True,
-        "status": "chart_candidate" if candidate else ("not_open" if unavailable else "waiting"),
-        "text_excerpt": excerpt,
-        "chart_nodes": chart_nodes,
-        "question_html": question_html,
+        "status": "chart_open" if active else "not_open",
+        "text_excerpt": body[:2600],
+        "status_text": status_text,
+        "data_href": data_href,
     }
 
 
-def save_capture(page, snapshot: dict, observed_requests: list[str]) -> Path:
+def save_capture(context, assignment_page, snapshot: dict) -> Path:
+    """Open the authenticated questionData link and preserve its actual response."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     folder = OUTPUT_DIR / stamp
     folder.mkdir(parents=True, exist_ok=True)
 
-    (folder / "question.html").write_text(
-        snapshot.get("question_html", ""), encoding="utf-8"
-    )
-    (folder / "question.txt").write_text(
-        snapshot.get("text_excerpt", ""), encoding="utf-8"
-    )
-    (folder / "page.png").write_bytes(page.screenshot(full_page=True))
-    (folder / "metadata.json").write_text(
-        json.dumps(
-            {
-                "captured_at_utc": stamp,
-                "page_title": page.title(),
-                "page_url": safe_url(page.url),
-                "status": snapshot["status"],
-                "chart_nodes": snapshot.get("chart_nodes", []),
-                "relevant_request_urls": sorted(set(observed_requests)),
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    return folder
+    data_url = urljoin(assignment_page.url, snapshot["data_href"])
+    chart_page = context.new_page()
+    response = None
+    try:
+        response = chart_page.goto(
+            data_url, wait_until="domcontentloaded", timeout=60000
+        )
+        chart_page.wait_for_timeout(2000)
+        html = chart_page.content()
+        try:
+            text = chart_page.locator("body").inner_text(timeout=10000)
+        except Exception:
+            text = ""
+
+        (folder / "question_data.html").write_text(html, encoding="utf-8")
+        (folder / "question_data.txt").write_text(text, encoding="utf-8")
+        (folder / "chart.png").write_bytes(chart_page.screenshot(full_page=True))
+
+        svg_data = chart_page.locator("svg").evaluate_all(
+            """nodes => nodes.map((el, index) => ({
+              index, outerHTML: el.outerHTML
+            }))"""
+        )
+        (folder / "svg.json").write_text(
+            json.dumps(svg_data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (folder / "assignment_page.png").write_bytes(
+            assignment_page.screenshot(full_page=True)
+        )
+
+        metadata = {
+            "captured_at_utc": stamp,
+            "assignment_page_title": assignment_page.title(),
+            "assignment_page_url": safe_url(assignment_page.url),
+            "question_status": snapshot["status_text"],
+            "question_data_url": safe_url(data_url),
+            "question_data_http_status": response.status if response else None,
+            "question_data_content_type": (
+                response.headers.get("content-type") if response else None
+            ),
+            "chart_page_title": chart_page.title(),
+            "chart_page_url": safe_url(chart_page.url),
+        }
+        (folder / "metadata.json").write_text(
+            json.dumps(metadata, indent=2), encoding="utf-8"
+        )
+        return folder
+    finally:
+        chart_page.close()
 
 
 def main() -> None:
-    print("GA6 chart monitor")
+    print("GA6 chart monitor + questionData capture")
     print(f"Assignment: {ASSIGNMENT_URL}")
-    print(f"Polling interval: {POLL_SECONDS} seconds")
-    print()
+    print("The assignment page performs its own status check every 30 seconds.")
+    print("This script watches that status and captures questionData when active.")
     print("A Chromium window will open. Sign in there if needed.")
-    print("Keep this terminal and browser running.")
-    print("Browser profile and captures stay local and are git-ignored.")
+    print("Keep this terminal, browser, laptop and internet connection running.")
+    print("Browser profile and chart-inspection captures stay local and git-ignored.")
     print()
 
     OUTPUT_DIR.mkdir(exist_ok=True)
-    observed_requests: list[str] = []
 
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
@@ -150,13 +141,6 @@ def main() -> None:
             viewport={"width": 1440, "height": 1000},
         )
         page = context.pages[0] if context.pages else context.new_page()
-
-        def record_request(request) -> None:
-            url = request.url.lower()
-            if any(word in url for word in ("chart", "plot", "data", "api")):
-                observed_requests.append(safe_url(request.url))
-
-        page.on("request", record_request)
 
         try:
             page.goto(
@@ -169,32 +153,37 @@ def main() -> None:
             print("Page load timed out; the browser is still open.")
 
         print("If a sign-in page appears, complete sign-in in Chromium.")
-        print("The monitor will begin checking automatically.")
+        print("Waiting for the page's built-in 30-second status polling.")
         print()
 
+        last_status = None
         try:
             while True:
                 snapshot = inspect_question(page)
                 now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-                print(f"[{now}] {snapshot['status']}")
+                status = snapshot["status"]
+                if status != last_status or status == "not_open":
+                    print(f"[{now}] {status}: {snapshot.get('status_text', '')}")
+                    last_status = status
 
-                if snapshot["status"] == "question_not_found":
-                    print("Page title:", snapshot.get("page_title", ""))
+                if status == "question_not_found":
                     print("Visible text:", snapshot.get("text_excerpt", "")[:500])
                     print("If this is the sign-in page, sign in in Chromium.")
 
-                if snapshot["status"] == "chart_candidate":
-                    folder = save_capture(page, snapshot, observed_requests)
+                if status == "chart_open":
                     print()
-                    print("A chart candidate was detected.")
-                    print(f"Local diagnostic saved to: {folder}")
-                    print("Do not upload this folder; it may contain private page data.")
-                    print("Share the question.txt, question.html and metadata.json contents.")
+                    print("Chart is open. Capturing the authenticated questionData page...")
+                    folder = save_capture(context, page, snapshot)
+                    print(f"Capture saved locally: {folder}")
+                    print("The capture is git-ignored and may contain private data.")
+                    print("Do not upload it publicly. Share the text/HTML after checking it")
+                    print("contains no email, quizSign, tokens or other private details.")
+                    print("The exact value extractor will be built from this real chart payload.")
                     break
 
-                time.sleep(POLL_SECONDS)
-                page.reload(wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_timeout(1500)
+                # The assignment page itself calls /night-chart-status every 30s.
+                # Check the DOM frequently so we react as soon as it reveals the link.
+                time.sleep(2)
 
         except KeyboardInterrupt:
             print("\nStopped by user.")
