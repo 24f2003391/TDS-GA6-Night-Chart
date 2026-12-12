@@ -50,9 +50,38 @@ def candidates_from(payload: Any):
                 found.append(dict(pairs))
     return found
 
+def extract_tooltip_pairs(folder: Path) -> list[dict]:
+    """Read date codes and numeric values exposed by interactive tooltips."""
+    path = folder / "tooltips.json"
+    if not path.exists():
+        return []
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    pairs = {}
+    for record in records:
+        text = " ".join(record.get("tooltip", []))
+        date_match = re.search(r"\b(D\d{2})\b", text)
+        if not date_match:
+            continue
+        nums = re.findall(r"(?<![A-Za-z])\$?\s*([0-9][0-9,]*(?:\.\d{1,2})?)", text)
+        if not nums:
+            continue
+        try:
+            value = int(round(float(nums[-1].replace(",", ""))))
+        except ValueError:
+            continue
+        pairs[date_match.group(1)] = value
+    return [{"date": k, "value": v} for k, v in sorted(pairs.items())]
+
+
 def extract_structured(folder: Path) -> dict:
     found = []
     sources = []
+    tooltip_pairs = extract_tooltip_pairs(folder)
+    if len(tooltip_pairs) >= 2:
+        found.append((len(tooltip_pairs), "tooltips.json", dict((p["date"], p["value"]) for p in tooltip_pairs)))
     for path in sorted(folder.iterdir()):
         if not path.is_file() or path.suffix.lower() not in (".json", ".txt"):
             continue
