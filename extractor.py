@@ -9,7 +9,7 @@ import json, re
 from pathlib import Path
 from typing import Any
 
-DATE_RE = re.compile(r"^D\\d{2}$")
+DATE_RE = re.compile(r"^D\d{2}$")
 DATE_KEYS = ("date", "day", "label", "x", "category", "name")
 VALUE_KEYS = ("revenue", "value", "y", "amount", "sales", "total")
 
