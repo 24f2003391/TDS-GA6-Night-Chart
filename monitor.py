@@ -9,7 +9,6 @@ against the chart implementation when it becomes available.
 from __future__ import annotations
 
 import json
-import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -166,14 +165,6 @@ def main() -> None:
 
         while True:
             try:
-                if "exam.sanand.workers.dev" not in page.url:
-                    print("Not on the assignment page; navigating back...")
-                    page.goto(
-                        ASSIGNMENT_URL,
-                        wait_until="domcontentloaded",
-                        timeout=60000,
-                    )
-
                 snapshot = inspect_question(page)
                 now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
                 print(f"[{now}] {snapshot['status']}")
