@@ -17,6 +17,13 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+from dotenv import load_dotenv
+from extractor import extract_structured
+from gemini_solver import solve_with_gemini
+from validator import validate
+
+load_dotenv()
+
 ASSIGNMENT_URL = "https://exam.sanand.workers.dev/tds-2026-09-ga6"
 QUESTION_ID = "q-night-chart-server"
 QUESTION_TITLE = "The chart without a CSV"
@@ -175,10 +182,35 @@ def main() -> None:
                     print("Chart is open. Capturing the authenticated questionData page...")
                     folder = save_capture(context, page, snapshot)
                     print(f"Capture saved locally: {folder}")
-                    print("The capture is git-ignored and may contain private data.")
-                    print("Do not upload it publicly. Share the text/HTML after checking it")
-                    print("contains no email, quizSign, tokens or other private details.")
-                    print("The exact value extractor will be built from this real chart payload.")
+                    print("Running automatic structured-data extraction...")
+                    structured = extract_structured(folder)
+                    ai_result = solve_with_gemini(folder)
+                    (folder / "extraction.json").write_text(
+                        json.dumps({"structured": structured, "gemini": ai_result},
+                                   ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
+
+                    values = {}
+                    if structured.get("status") == "candidate_found":
+                        values = structured.get("values", {})
+                    elif ai_result.get("status") == "candidate_found":
+                        values = ai_result.get("data", {}).get("values", {})
+
+                    valid, errors = validate(values)
+                    if valid:
+                        report = {"assignment": QUESTION_ID, "values": values}
+                        (folder / "draft_report.json").write_text(
+                            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+                        print(f"Validated {len(values)} date/value pairs.")
+                        print("Created a LOCAL draft_report.json.")
+                        print("It is not submitted: chart-specific cross-checking and")
+                        print("GitHub publishing/submission still need implementation.")
+                    else:
+                        print("No safe report generated.")
+                        print("Validation:", "; ".join(errors) if errors else structured.get("status"))
+                        print("Diagnostics were saved locally.")
                     break
 
                 # The assignment page itself calls /night-chart-status every 30s.
