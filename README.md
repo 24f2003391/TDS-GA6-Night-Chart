@@ -1,30 +1,55 @@
 # TDS GA6 — Night Chart
 
-## Run locally (Ubuntu / WSL2)
+## Local setup (Ubuntu / WSL2)
 
-From this repository folder:
+From the repository folder:
 
 ```bash
+git pull
+python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m playwright install chromium
+cp .env.example .env
+nano .env
+```
+
+Put your Gemini API key after `GEMINI_API_KEY=` in `.env`. Save and exit.
+The key stays local; `.env` is git-ignored.
+
+Then run:
+
+```bash
+python -m py_compile monitor.py extractor.py gemini_solver.py validator.py
 python monitor.py
 ```
 
-A Chromium window opens. Sign in to the IITM exam site in that window if asked.
-The monitor checks the GA6 chart question every 30 seconds.
+Chromium opens the IITM assignment page. Sign in in that window if asked.
 
-When it detects a rendered chart candidate, it saves a local diagnostic folder
-under `chart-inspection/` and stops. That folder is intentionally excluded
-from Git because it may contain private page content.
+## Current implementation
 
-## Important
+- Monitors the assignment page's own status poll.
+- Opens the authenticated `/questionData` link when the question becomes active.
+- Saves HTML, text, screenshot and SVG diagnostics locally.
+- Searches structured JSON and embedded script data for date/value pairs.
+- Uses Gemini as a fallback reader when `GEMINI_API_KEY` is configured.
+- Validates the candidate date codes and whole-dollar values.
+- Writes a local `draft_report.json` only when the basic structural validation passes.
 
-- Keep the terminal and Chromium window running.
-- Do not commit `.browser-profile/`, cookies, browser state, or captures.
-- This is the monitoring and inspection stage. It does not yet extract revenue
-  values, create the final `report.json`, or submit an answer. Those parts must
-  be implemented after inspecting the actual chart's rendered structure and
-  data format; the chart is not currently available in the supplied screenshot.
-- WSL2 stops running when Windows is shut down or sleeps. It is suitable for
-  testing, not unattended overnight monitoring.
+## Important status
+
+This is an **extraction prototype, not yet the unattended submission agent**.
+It does not yet independently cross-check every value against chart tooltips,
+publish the three required files to GitHub, submit the permalink, or verify the
+grader's score. Do not treat `draft_report.json` as a verified answer.
+
+The live chart response is needed to finish and test chart-specific extraction.
+The program captures that response automatically when the assignment opens;
+you do not need to inspect it manually during normal operation.
+
+## Keep private
+
+- Never commit `.env`, `.browser-profile/`, `chart-inspection/`, cookies or tokens.
+- Do not share browser profile files or API keys.
+- Keep the laptop awake and connected while monitoring.
