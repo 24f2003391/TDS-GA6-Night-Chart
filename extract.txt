@@ -1,0 +1,30 @@
+GA6 chart extraction record
+===========================
+
+Assignment ID: d15822771c083bbf7eee50b4
+
+How another agent can reproduce the extraction:
+1. Open the authenticated GA6 assignment and follow its "Open your chart" link.
+2. Inspect the chart page source / module script in DevTools.
+3. Find the JavaScript data object containing the array named "points".
+4. Each point has a date label and an "image" field containing a data:image/png;base64,... image. The image contains the exact revenue digits; the "bucket" field is only an approximate plotting position and must not be used as the answer.
+5. For each of the 12 points, decode the image data URI and inspect/read the digits. Alternatively, select each date button on the page: the script creates an image inside #tooltip for the selected point.
+6. Associate every decoded value with its point label (D01 through D12), preserve all digits including leading zeroes if any, and convert to a whole-dollar integer.
+7. Validate that there are exactly 12 distinct date labels and integer values before publishing report.json.
+8. Include report.json, README.md and extract.txt in the same commit. Submit the public GitHub permalink to report.json using that commit's full 40-character SHA.
+
+Transcription from the supplied 12-row image:
+D01 85663
+D02 90944
+D03 97001
+D04 86656
+D05 95649
+D06 41312
+D07 83560
+D08 21003
+D09 82258
+D10 66582
+D11 98280
+D12 68591
+
+The values above are a visual transcription of the supplied image. An agent reproducing the task should independently inspect the embedded digit images and compare its result before relying on this transcription.
